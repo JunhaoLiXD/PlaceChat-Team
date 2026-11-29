@@ -1,6 +1,6 @@
 # PlaceChat Technical Design
 
-Final technical plan for Sprints 1 and 2 · CEN3031 Group 4 (10700) · Version 1.7 · November 10, 2026
+Final technical plan for Sprints 1 and 2 · CEN3031 Group 4 (10700) · Version 1.8 · November 29, 2026
 
 Prepared by Junhao Li (Product Manager) for Zhijie Yuan, Yufei Xiao, and Chuks Ofojuah.
 
@@ -341,7 +341,7 @@ When a backend owner's PBI needs a small UI piece, such as the block button or t
 
 - **Connection status (C2, PBI-17).** Watch the channel status (`SUBSCRIBED`, `CHANNEL_ERROR`, `TIMED_OUT`, `CLOSED`) and show the banner from [Section 2.2](#22-product-rules). After reconnecting, call `GET /messages?after={last_id}`.
 - **Presence (A2, B3).** Start one heartbeat every 15 seconds after the room visit's join succeeds. Call Leave when the user intentionally leaves via Leave or All rooms/Back to switch rooms. React cleanup stops heartbeats and unsubscribes. Refresh, tab closure, disconnect, and cleanup never call Leave or clear persisted authentication. Rejoin the room URL on refresh/reopening or a kept-alive page's return and display the backend's nickname (B4). Count updates do not trigger another join.
-- **Nearby rooms (A3, PBI-40/41).** Show a "Show rooms near me" button; the browser asks for location permission on the first click. If the Permissions API later reports `granted`, locate automatically on each visit with no prompt.
+- **Nearby rooms (A3, PBI-40/41).** Show a "Show rooms near me" button; the browser asks for location permission on the first click. If the Permissions API later reports `granted`, locate automatically on each visit with no prompt. WebKit browsers (Safari and every iPhone browser) remember an allowed site but never report `granted`, so after a successful fix the browser also keeps a flag (`placechat.nearbyOptIn` in `localStorage`, never the position) and locates on load while it is set; a denial, or the Permissions API reporting `denied`, clears it.
 - **GPS fix.** Call `getCurrentPosition` once per visit with `enableHighAccuracy: true` (asks the device for GPS), `timeout` 10 s, `maximumAge` 1 minute. If it times out, which is common indoors, retry once with `enableHighAccuracy: false` and use that result. Show "Finding rooms near you…" while waiting. Never use `watchPosition`: one fix per visit is enough and saves battery.
 - **Recommending.** Compute each room's distance with the haversine formula. Rooms within 500 m go in a "Near you" section at the top; all other rooms follow, nearest first. Show rounded distances: nearest 50 m below 1 km, one decimal in km above. Every room stays joinable.
 - **Poor or no location.** If the reported accuracy is worse than 1 km (a desktop located by IP, or an iPhone with Precise Location turned off), sort by distance but hide the "Near you" section, and suggest turning on precise location. If permission is denied or location fails, keep alphabetical order and show no error beyond a short note.
@@ -544,3 +544,4 @@ These platform and board tasks belong to PBI-01, PBI-02, and PBI-05:
 | 1.5 | Nov 8, 2026 | Owners updated to match the delivered Sprint 1 work: `core/realtime`, `publish()`, and the send endpoint are Junhao's (Sections 3.3, 3.4, 7.1). New `GET /admin/rooms`, which lists archived rooms too (Section 7.1). Message history is members-only and returns `is_mine`; new `MESSAGE_NOT_FOUND` error for reports (Sections 7.1, 7.2). Staging-only `CORS_ORIGIN_REGEX` for PR previews (Sections 6.6, 9.4). New dates: Sprint 1 ended Oct 27, Sprint 2 runs Nov 9–22; PBI-37 moved to Junhao; Sprint 2 plan added (Section 10). |
 | 1.6 | Nov 10, 2026 | New `room_presence_counts` table, which stores the last broadcast count per room so unchanged counts are not sent again. Leave and heartbeat take the room lock like join (Sections 5.1, 5.2). Matches PR #85 (PBI-29). |
 | 1.7 | Nov 10, 2026 | Production runs on Render's free instance too, so the project has no costs; open the site about a minute early before demos (Sections 9.1, 9.3, 12). Production migrations run by hand from the `migrate` workflow with target `production`, from the `release` branch, with a dry run first (Section 9.5). |
+| 1.8 | Nov 29, 2026 | Nearby rooms: on WebKit browsers, which never report `granted`, a stored opt-in flag (never the position) keeps the automatic sort on later visits (Section 7.5). Matches PR #108 (PBI-40/41). |

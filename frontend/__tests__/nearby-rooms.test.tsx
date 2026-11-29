@@ -10,7 +10,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { RoomDirectory } from "@/components/room-directory";
 import { MOCK_ROOMS } from "@/lib/mock-data";
-import { GPS_MAXIMUM_AGE_MS, GPS_TIMEOUT_MS } from "@/lib/use-nearby-location";
+import {
+  GPS_MAXIMUM_AGE_MS,
+  GPS_TIMEOUT_MS,
+  NEARBY_OPT_IN_KEY,
+} from "@/lib/use-nearby-location";
 
 type Success = (position: GeolocationPosition) => void;
 type Failure = (error: GeolocationPositionError) => void;
@@ -66,6 +70,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 test("rooms stay A-Z until the visitor asks, and nothing locates on its own", async () => {
@@ -211,5 +216,58 @@ test("a browser without geolocation keeps A-Z order", async () => {
   await waitFor(() =>
     expect(screen.getByText(/couldn’t find your location/i)).toBeDefined(),
   );
+  expect(roomNames()).toEqual(alphabetical);
+});
+
+test("a successful fix remembers only the opt-in, never the position", async () => {
+  stubGeolocation((success) => success(fix()), "prompt");
+  render(<RoomDirectory />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show rooms near me" }),
+  );
+  await screen.findByRole("region", { name: "Near you" });
+
+  expect(window.localStorage.getItem(NEARBY_OPT_IN_KEY)).toBe("1");
+  const stored = JSON.stringify({ ...window.localStorage });
+  expect(stored).not.toMatch(/29\.65|82\.34/);
+});
+
+test("WebKit: a remembered opt-in locates on load though the query says prompt", async () => {
+  window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
+  const geo = stubGeolocation((success) => success(fix()), "prompt");
+  render(<RoomDirectory />);
+
+  await screen.findByRole("region", { name: "Near you" });
+  expect(geo.getCurrentPosition).toHaveBeenCalledTimes(1);
+});
+
+test("a remembered opt-in also works when the browser can't query permissions", async () => {
+  window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
+  stubGeolocation((success) => success(fix()));
+  render(<RoomDirectory />);
+
+  await screen.findByRole("region", { name: "Near you" });
+});
+
+test("a denial clears the opt-in so later visits don't ask on load", async () => {
+  window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
+  stubGeolocation((_, fail) => fail(failure(1)), "prompt");
+  render(<RoomDirectory />);
+
+  expect(await screen.findByText(/location is off/i)).toBeDefined();
+  expect(window.localStorage.getItem(NEARBY_OPT_IN_KEY)).toBeNull();
+});
+
+test("permission denied in the browser clears the opt-in without locating", async () => {
+  window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
+  const geo = stubGeolocation((success) => success(fix()), "denied");
+  render(<RoomDirectory />);
+
+  await screen.findByRole("button", { name: "Show rooms near me" });
+  await waitFor(() =>
+    expect(window.localStorage.getItem(NEARBY_OPT_IN_KEY)).toBeNull(),
+  );
+  expect(geo.getCurrentPosition).not.toHaveBeenCalled();
   expect(roomNames()).toEqual(alphabetical);
 });

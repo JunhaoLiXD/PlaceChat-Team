@@ -19,6 +19,40 @@ export type NearbyLocation =
   | { status: "denied" }
   | { status: "unavailable" };
 
+/**
+ * Set after a successful fix, cleared on a denial. Holds only "1": never a position.
+ * Needed because WebKit (Safari, and every iPhone browser) remembers an allowed site
+ * but its Permissions API doesn't report "granted", so the query alone can't tell.
+ */
+export const NEARBY_OPT_IN_KEY = "placechat.nearbyOptIn";
+
+function readOptIn() {
+  try {
+    return window.localStorage.getItem(NEARBY_OPT_IN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeOptIn(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
+    else window.localStorage.removeItem(NEARBY_OPT_IN_KEY);
+  } catch {
+    // Storage blocked (private mode): the button still works.
+  }
+}
+
+async function queryPermission(): Promise<PermissionState | undefined> {
+  try {
+    const status = await navigator.permissions?.query({ name: "geolocation" });
+    return status?.state;
+  } catch {
+    // Some browsers can't query geolocation.
+    return undefined;
+  }
+}
+
 // GeolocationPositionError codes (not defined as globals in every test environment).
 const PERMISSION_DENIED = 1;
 const TIMEOUT = 3;
@@ -60,6 +94,7 @@ export function useNearbyLocation() {
     setLocation({ status: "locating" });
     try {
       const { coords } = await locateOnce();
+      writeOptIn(true);
       if (!active.current) return;
       setLocation({
         status: "located",
@@ -70,32 +105,29 @@ export function useNearbyLocation() {
         },
       });
     } catch (error) {
+      const denied =
+        (error as GeolocationPositionError)?.code === PERMISSION_DENIED;
+      if (denied) writeOptIn(false);
       if (!active.current) return;
-      setLocation({
-        status:
-          (error as GeolocationPositionError)?.code === PERMISSION_DENIED
-            ? "denied"
-            : "unavailable",
-      });
+      setLocation({ status: denied ? "denied" : "unavailable" });
     } finally {
       busy.current = false;
     }
   }, []);
 
-  // If the visitor already allowed location, locate on each visit without asking.
+  // Locate on each visit without a click when the browser reports "granted",
+  // or when this visitor turned it on before (WebKit never reports "granted").
   useEffect(() => {
     active.current = true;
     let cancelled = false;
-    const permissions =
-      typeof navigator === "undefined" ? undefined : navigator.permissions;
-    permissions
-      ?.query({ name: "geolocation" })
-      .then((status) => {
-        if (!cancelled && status.state === "granted") void locate();
-      })
-      .catch(() => {
-        // Some browsers can't query geolocation; the button still works.
-      });
+    void queryPermission().then((state) => {
+      if (cancelled) return;
+      if (state === "denied") {
+        writeOptIn(false);
+        return;
+      }
+      if (state === "granted" || readOptIn()) void locate();
+    });
     return () => {
       cancelled = true;
       active.current = false;
