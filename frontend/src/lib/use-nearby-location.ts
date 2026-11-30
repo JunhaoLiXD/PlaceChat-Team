@@ -20,13 +20,20 @@ export type NearbyLocation =
   | { status: "unavailable" };
 
 /**
- * Set after a successful fix, cleared on a denial. Holds only "1": never a position.
- * Needed because WebKit (Safari, and every iPhone browser) remembers an allowed site
- * but its Permissions API doesn't report "granted", so the query alone can't tell.
+ * WebKit only. Set after a successful fix, cleared on a denial. Holds only "1": never
+ * a position. On an iPhone an allowed site still needed a tap after a refresh, so there
+ * the permission query alone isn't enough. Other browsers rely on "granted" only, so an
+ * expired one-time permission never causes a prompt on load.
  */
 export const NEARBY_OPT_IN_KEY = "placechat.nearbyOptIn";
 
+/** Safari and the WebKit browsers on iPhone, including Chrome for iOS. */
+function isWebKit() {
+  return navigator.vendor === "Apple Computer, Inc.";
+}
+
 function readOptIn() {
+  if (!isWebKit()) return false;
   try {
     return window.localStorage.getItem(NEARBY_OPT_IN_KEY) === "1";
   } catch {
@@ -36,7 +43,7 @@ function readOptIn() {
 
 function writeOptIn(on: boolean) {
   try {
-    if (on) window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
+    if (on && isWebKit()) window.localStorage.setItem(NEARBY_OPT_IN_KEY, "1");
     else window.localStorage.removeItem(NEARBY_OPT_IN_KEY);
   } catch {
     // Storage blocked (private mode): the button still works.
@@ -116,7 +123,7 @@ export function useNearbyLocation() {
   }, []);
 
   // Locate on each visit without a click when the browser reports "granted",
-  // or when this visitor turned it on before (WebKit never reports "granted").
+  // or, on WebKit only, when this visitor turned it on before.
   useEffect(() => {
     active.current = true;
     let cancelled = false;
