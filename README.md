@@ -6,14 +6,31 @@ Optional accounts, friends, direct messages, and campus announcements from stude
 
 ## Status
 
-Sprint 1 (Oct 2 – Oct 27) is done, and the app is live at **https://placechat-ruby.vercel.app**. Students can:
+Both sprints are done, and the final release is live at **https://placechat-ruby.vercel.app** (November 30, 2026). The backend sleeps when nobody uses it, so the first visit can take about a minute to load.
 
-- Browse the campus rooms with how many people are in each
-- Join a room without an account and get a random nickname for that room
-- Send messages and see everyone's messages instantly; messages are shown as plain text, and sending too fast is limited to 5 messages in 10 seconds
-- See when the connection drops and comes back, and leave a room
+Students can:
 
-The protected admin console at `/admin/login` lets provisioned administrators create, edit, and archive rooms. Sprint 2 adds message history, live participant counts, nearby rooms, reports, the word filter, and temporary blocks ([Technical Design §2.1](docs/technical-design.md#21-what-we-build)).
+- Browse the campus rooms, with live counts of how many people are in each
+- See nearby rooms first; their location is used only in the browser and is never sent to the server
+- Join any room without an account and get a random nickname for that room, which is kept after a refresh or a short disconnect
+- Read recent messages, then chat in real time; after a lost connection, missed messages are loaded again
+- Report a message, and leave a room at any time
+
+Messages are shown as plain text, blocked words are replaced with asterisks, and each sender is limited to 5 messages in 10 seconds.
+
+Administrators sign in at `/admin/login` to:
+
+- Create, edit, and archive rooms
+- Review reports: remove the message, dismiss the report, or block its sender for 15 minutes, 1 hour, or 24 hours
+- Update the blocked-word list without a redeploy
+
+The rules behind each feature are in [Technical Design §2](docs/technical-design.md#21-what-we-build).
+
+### Known limits
+
+- The free backends sleep after 15 minutes without traffic, and waking takes about 35 to 60 seconds.
+- If 50 people join the same room at the same moment, the slowest joins take about 3 to 5 seconds. In our staging load test with 50 people sharing one room, 95% of messages arrived within 200 ms once everyone had joined.
+- After a long disconnect, only the 20 most recent missed messages are loaded.
 
 ## Tech stack
 
@@ -30,20 +47,28 @@ The protected admin console at `/admin/login` lets provisioned administrators cr
 | [`frontend/`](frontend/) | Next.js app |
 | [`backend/`](backend/) | FastAPI app |
 | [`supabase/migrations/`](supabase/) | Database schema and policies |
+| [`.github/workflows/`](.github/workflows/) | CI and the database migration workflow |
 | [`tools/loadtest/`](tools/loadtest/) | Load test script |
 | [`docs/`](docs/) | [PlaceChat Technical Design](docs/technical-design.md): the architecture, API contract, and decisions every PR follows |
 
 ## Environments
 
-| Environment | Frontend | Backend | Deployed from |
-|---|---|---|---|
-| Staging | https://placechat-staging.vercel.app | https://placechat-api-staging.onrender.com ([health](https://placechat-api-staging.onrender.com/health), [API docs](https://placechat-api-staging.onrender.com/docs)) | `main`, automatically on every merge |
-| Release | https://placechat-ruby.vercel.app | The staging backend and database, until the separate production setup (PBI-45) | `release`, through a pull request from `main` |
+| Environment | Frontend | Backend | Database | Deployed from |
+|---|---|---|---|---|
+| Staging | https://placechat-staging.vercel.app | https://placechat-api-staging.onrender.com ([health](https://placechat-api-staging.onrender.com/health), [API docs](https://placechat-api-staging.onrender.com/docs)) | Supabase `placechat-staging` | `main`, automatically on every merge |
+| Production | https://placechat-ruby.vercel.app | https://placechat-api.onrender.com ([health](https://placechat-api.onrender.com/health), [API docs](https://placechat-api.onrender.com/docs)) | Supabase `placechat-prod` | `release`, through a pull request from `main` |
 
 - Merging into `main` updates staging: Vercel rebuilds the frontend, Render rebuilds the backend when `backend/` changes, and the `migrate` workflow applies new files in `supabase/migrations/` to the staging database.
-- Every pull request also gets a Vercel preview deployment, linked on the pull request.
-- To release, open a pull request from `main` into `release`. After it merges, Vercel deploys the release site. The release site's address must be listed in the staging backend's `CORS_ORIGINS`.
-- The staging backend runs on Render's free tier and sleeps after 15 minutes without traffic. The first request after that takes about a minute. Before a demo or a test session, open the health link and wait for `{"status":"ok"}`, then open a room once so live messages are ready.
+- Every pull request also gets a Vercel preview deployment, linked on the pull request. Previews use the staging backend.
+- Before a demo or a test session, open the health link and wait for `{"status":"ok"}`, then open a room once so live messages are ready. Supabase pauses a free project after about a week without activity, so open both sites at least once a week.
+
+### Release to production
+
+1. If there are new migrations, turn off Auto-Deploy for `placechat-api` on Render, so the new code does not start before the database is ready.
+2. Open a pull request from `main` into `release`. After approval, merge it without deleting `main`. Vercel deploys the frontend.
+3. Run the `migrate` workflow by hand with target `production`: first with `dry_run`, then for real.
+4. Deploy the latest `release` commit on Render, then turn Auto-Deploy back on.
+5. Check the live site: the room list, join, send and receive, report, and admin sign-in.
 
 ## Run locally
 
