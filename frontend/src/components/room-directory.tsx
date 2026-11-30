@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { shouldUseMocks } from "@/lib/config";
 import { formatDistance, groupRoomsByDistance } from "@/lib/nearby";
@@ -220,19 +220,41 @@ export function RoomDirectory() {
     [rooms, location],
   );
 
-  const refreshId = useRef(0);
+  const lastRequest = useRef(0);
+  const shownRequest = useRef(0);
 
-  // An administrator changed a room: update the open list quietly. A failed
-  // refresh keeps the current list, and only the newest response is used.
-  function refreshRooms() {
-    const id = ++refreshId.current;
-    listRooms().then(
+  // Every list request goes through here. A response older than the one on
+  // screen is dropped, so it cannot bring back an archived room. A failure is
+  // ignored when a newer list is already shown.
+  const loadRooms = useCallback(() => {
+    const request = ++lastRequest.current;
+    const isOutdated = () => request < shownRequest.current;
+    return listRooms().then(
       (nextRooms) => {
-        if (id !== refreshId.current) return;
+        if (isOutdated()) return;
+        shownRequest.current = request;
         setRooms([...nextRooms].sort((a, b) => a.name.localeCompare(b.name)));
+        setError(null);
+        setIsLoading(false);
       },
-      () => {},
+      (caught: unknown) => {
+        if (!isOutdated()) throw caught;
+      },
     );
+  }, []);
+
+  // An administrator changed a room. A failed refresh keeps the current list.
+  function refreshRooms() {
+    loadRooms().catch(() => {});
+  }
+
+  function showLoadError(caught: unknown) {
+    setError(
+      caught instanceof Error
+        ? caught.message
+        : "We couldn’t load campus rooms. Please try again.",
+    );
+    setIsLoading(false);
   }
 
   useRoomCountsChannel(
@@ -246,45 +268,20 @@ export function RoomDirectory() {
   const handleRetry = async () => {
     setIsLoading(true);
     setError(null);
-
-    try {
-      const nextRooms = await listRooms();
-      setRooms([...nextRooms].sort((a, b) => a.name.localeCompare(b.name)));
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "We couldn’t load campus rooms. Please try again.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
+    await loadRooms().catch(showLoadError);
   };
 
   useEffect(() => {
     let cancelled = false;
 
-    listRooms().then(
-      (nextRooms) => {
-        if (cancelled) return;
-        setRooms([...nextRooms].sort((a, b) => a.name.localeCompare(b.name)));
-        setIsLoading(false);
-      },
-      (caught: unknown) => {
-        if (cancelled) return;
-        setError(
-          caught instanceof Error
-            ? caught.message
-            : "We couldn’t load campus rooms. Please try again.",
-        );
-        setIsLoading(false);
-      },
-    );
+    loadRooms().catch((caught: unknown) => {
+      if (!cancelled) showLoadError(caught);
+    });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadRooms]);
 
   return (
     <section

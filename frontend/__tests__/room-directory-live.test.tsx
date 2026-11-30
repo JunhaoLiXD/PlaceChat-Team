@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { RoomSummary } from "@/lib/placechat-types";
@@ -37,6 +44,16 @@ function names() {
   return screen
     .getAllByRole("link")
     .map((link) => link.getAttribute("aria-label")?.split(",")[0]);
+}
+
+function pendingList() {
+  let resolve: (rooms: RoomSummary[]) => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<RoomSummary[]>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
 }
 
 beforeEach(() => {
@@ -82,5 +99,63 @@ test("an older refresh cannot overwrite a newer one", async () => {
   await waitFor(() => expect(names()).toEqual(["Join Library West"]));
 
   await act(async () => finishFirst([hub, west]));
+  expect(names()).toEqual(["Join Library West"]);
+});
+
+test("a slow first load cannot bring back an archived room", async () => {
+  const first = pendingList();
+  api.listRooms.mockReset();
+  api.listRooms.mockReturnValueOnce(first.promise);
+  api.listRooms.mockResolvedValueOnce([west]);
+  render(<RoomDirectory />);
+
+  act(() => live.changed());
+  await waitFor(() => expect(names()).toEqual(["Join Library West"]));
+
+  await act(async () => first.resolve([hub, west]));
+  expect(names()).toEqual(["Join Library West"]);
+});
+
+test("a late first-load failure does not replace a refreshed list with an error", async () => {
+  const first = pendingList();
+  api.listRooms.mockReset();
+  api.listRooms.mockReturnValueOnce(first.promise);
+  api.listRooms.mockResolvedValueOnce([west]);
+  render(<RoomDirectory />);
+
+  act(() => live.changed());
+  await waitFor(() => expect(names()).toEqual(["Join Library West"]));
+
+  await act(async () => first.reject(new Error("offline")));
+  expect(names()).toEqual(["Join Library West"]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a failed refresh does not discard the first load still on its way", async () => {
+  const first = pendingList();
+  api.listRooms.mockReset();
+  api.listRooms.mockReturnValueOnce(first.promise);
+  api.listRooms.mockRejectedValueOnce(new Error("offline"));
+  render(<RoomDirectory />);
+
+  await act(async () => live.changed());
+  await act(async () => first.resolve([hub, west]));
+
+  expect(names()).toEqual(["Join Library West", "Join The Hub"]);
+});
+
+test("a slow Try again cannot overwrite a newer refresh", async () => {
+  const retry = pendingList();
+  api.listRooms.mockReset();
+  api.listRooms.mockRejectedValueOnce(new Error("offline"));
+  api.listRooms.mockReturnValueOnce(retry.promise);
+  api.listRooms.mockResolvedValueOnce([west]);
+  render(<RoomDirectory />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  act(() => live.changed());
+  await waitFor(() => expect(names()).toEqual(["Join Library West"]));
+
+  await act(async () => retry.resolve([hub, west]));
   expect(names()).toEqual(["Join Library West"]);
 });
