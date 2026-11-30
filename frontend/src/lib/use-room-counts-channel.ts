@@ -21,15 +21,21 @@ function isRoomCountEvent(payload: unknown): payload is RoomCountEvent {
   );
 }
 
-/** Receive live participant counts for every room (PBI-28, contract from PBI-29). */
+/**
+ * Receive live participant counts for every room (PBI-28, contract from PBI-29), and
+ * hear when an administrator creates, edits, or archives a room (`room.changed`).
+ */
 export function useRoomCountsChannel(
   enabled: boolean,
   onCount: (event: RoomCountEvent) => void,
+  onRoomsChanged?: () => void,
 ) {
   const onCountRef = useRef(onCount);
+  const onRoomsChangedRef = useRef(onRoomsChanged);
 
   useEffect(() => {
     onCountRef.current = onCount;
+    onRoomsChangedRef.current = onRoomsChanged;
   });
 
   useEffect(() => {
@@ -48,6 +54,9 @@ export function useRoomCountsChannel(
           .channel("rooms", { config: { private: true } })
           .on("broadcast", { event: "room.count" }, ({ payload }) => {
             if (isRoomCountEvent(payload)) onCountRef.current(payload);
+          })
+          .on("broadcast", { event: "room.changed" }, () => {
+            if (!cancelled) onRoomsChangedRef.current?.();
           })
           .subscribe();
       } catch {

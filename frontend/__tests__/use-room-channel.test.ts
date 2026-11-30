@@ -289,3 +289,29 @@ describe("useRoomChannel", () => {
     expect(fake.client.channel).not.toHaveBeenCalled();
   });
 });
+
+test("reports only this room's archive event", async () => {
+  const archived = vi.fn();
+  const hook = renderHook(() =>
+    useRoomChannel(
+      "room-1",
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      archived,
+    ),
+  );
+  await waitFor(() => expect(fake.channels).toHaveLength(1));
+  const handler = fake.channels[0].broadcasts["room.archived"];
+
+  act(() => handler?.({ payload: { room_id: "room-2" } }));
+  act(() => handler?.({ payload: null }));
+  expect(archived).not.toHaveBeenCalled();
+  act(() => handler?.({ payload: { room_id: "room-1" } }));
+  expect(archived).toHaveBeenCalledOnce();
+
+  hook.unmount();
+  act(() => handler?.({ payload: { room_id: "room-1" } }));
+  expect(archived).toHaveBeenCalledOnce();
+});

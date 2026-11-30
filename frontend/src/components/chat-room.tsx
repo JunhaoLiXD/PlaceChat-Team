@@ -33,6 +33,7 @@ import { useConnectionBanner } from "@/lib/use-connection-banner";
 import { type RoomChannelStatus, useRoomChannel } from "@/lib/use-room-channel";
 
 const MESSAGE_MAX_LENGTH = 500;
+const ROOM_CLOSED_RETURN_MS = 4_000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 
 type BlockNotice = {
@@ -348,6 +349,14 @@ export function MessageFeed({
   );
 }
 
+function isRoomClosed(caught: unknown) {
+  return (
+    caught instanceof ApiRequestError &&
+    caught.status === 404 &&
+    caught.code === "ROOM_NOT_FOUND"
+  );
+}
+
 export function ChatRoom({ room }: { room: RoomSummary }) {
   const mockMode = shouldUseMocks();
   const [liveParticipantCount, setLiveParticipantCount] = useState<{
@@ -384,12 +393,15 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
   const currentBlock = blockNotice?.roomId === room.id ? blockNotice : null;
   const [isSending, setIsSending] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
+  const [closedRoomId, setClosedRoomId] = useState<string | null>(null);
+  const isClosed = closedRoomId === room.id;
   const visitRef = useRef<{
     roomId: string;
     active: boolean;
     joined: boolean;
     recovery: ReturnType<typeof createRoomRecovery>;
     block: (expiresAt: number, message: string) => void;
+    close: () => void;
     stop: () => void;
   } | null>(null);
   const router = useRouter();
@@ -413,7 +425,7 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
   );
 
   const channelStatus = useRoomChannel(
-    mockMode || isLeaving ? null : room.id,
+    mockMode || isLeaving || isClosed ? null : room.id,
     (message) => {
       const visit = visitRef.current;
       if (!visit?.active || visit.roomId !== room.id) return;
@@ -445,6 +457,10 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
       }
     },
     setParticipantCount,
+    () => {
+      const visit = visitRef.current;
+      if (visit?.active && visit.roomId === room.id) visit.close();
+    },
   );
   const badge = CONNECTION_BADGES[mockMode ? "demo" : channelStatus];
   const banner = useConnectionBanner(channelStatus, room.id);
@@ -494,6 +510,11 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
         setBlockNotice(notice);
         refreshBlock();
       },
+      // Archived by an administrator (E1). The server refuses Leave for an archived room.
+      close() {
+        visit.stop();
+        setClosedRoomId(room.id);
+      },
       stop() {
         visit.active = false;
         visit.joined = false;
@@ -527,8 +548,10 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
         // One timer per joined visit keeps using the persisted session. Realtime
         // reconnects never rejoin, allocate a nickname, or start a second timer.
         interval = window.setInterval(() => {
-          void heartbeatRoom(room.id).catch(() => {
-            // A missed HTTP heartbeat is retried on the next 15-second tick.
+          void heartbeatRoom(room.id).catch((caught: unknown) => {
+            // The archive event may have been missed while offline. Any other
+            // missed HTTP heartbeat is retried on the next 15-second tick.
+            if (visit.active && isRoomClosed(caught)) visit.close();
           });
         }, HEARTBEAT_INTERVAL_MS);
         if (!mockMode) recovery.start();
@@ -553,9 +576,19 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
       if (visitRef.current === visit) visitRef.current = null;
       setJoinError(null);
       setIsLeaving(false);
+      setClosedRoomId(null);
       setHistoryError(null);
     };
   }, [mockMode, room.id]);
+
+  useEffect(() => {
+    if (!isClosed) return;
+    const timer = window.setTimeout(
+      () => router.push("/"),
+      ROOM_CLOSED_RETURN_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [isClosed, router]);
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -598,6 +631,10 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
       setDraft("");
     } catch (caught) {
       if (!visit.active || visitRef.current !== visit) return;
+      if (isRoomClosed(caught)) {
+        visit.close();
+        return;
+      }
       if (
         caught instanceof ApiRequestError &&
         caught.status === 403 &&
@@ -643,6 +680,25 @@ export function ChatRoom({ room }: { room: RoomSummary }) {
       void handleSubmit();
     }
   };
+
+  if (isClosed) {
+    return (
+      <main className="grid min-h-dvh place-items-center px-5">
+        <div className="max-w-sm text-center">
+          <h1 className="text-lg font-bold text-slate-950">{room.name}</h1>
+          <p role="alert" className="mt-2 text-sm text-slate-600">
+            This room was closed. Taking you back to the room list…
+          </p>
+          <Link
+            href="/"
+            className="mt-5 inline-flex min-h-11 items-center rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white hover:bg-violet-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600"
+          >
+            Back to all rooms
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     // One screen tall: the header and composer stay put and only the message list scrolls.
