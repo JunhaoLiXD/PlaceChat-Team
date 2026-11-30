@@ -110,11 +110,25 @@ The frontend starts with sample data (`NEXT_PUBLIC_USE_MOCKS=true`). To use a re
 
 ## Tests
 
-CI runs linting, type checks, the automated tests, and the build on every pull request. To run them locally:
+CI runs linting, type checks, the automated tests, and the build on every pull request. To run them locally, start each block from the repository root.
+
+Backend (virtual environment active):
 
 ```bash
-cd backend && ruff check . && ruff format --check . && pytest
-cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+cd backend
+ruff check .
+ruff format --check .
+pytest
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm run lint
+npm run typecheck
+npm test
+npm run build
 ```
 
 Each app's README has the details: [frontend](frontend/README.md) (with the [live checks](frontend/README.md#live-checks)), [backend](backend/README.md), and the [load test results](tools/loadtest/README.md#results).
