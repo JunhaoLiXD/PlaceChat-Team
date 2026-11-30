@@ -26,7 +26,7 @@ Results are printed and saved to `results/<run id>.json` (not committed). The ex
 
 ## Run it
 
-Needs Node.js 24. Use an **explicitly authorized test environment whose backend runs the commit under test**. Shared staging runs `main`; before this fix merges, it cannot measure this branch. Match the Supabase Auth/Realtime project to that backend's database and keys. Do not deploy an unmerged branch to shared staging for this check.
+Needs Node.js 24. Use an **explicitly authorized test environment whose backend runs the commit under test**. Shared staging runs `main`. Match the Supabase Auth/Realtime project to that backend's database and keys. Do not deploy an unmerged branch to shared staging for this check.
 
 ```bash
 cd tools/loadtest
@@ -47,29 +47,18 @@ PLACECHAT_API_BASE_URL=http://127.0.0.1:8000 npm run loadtest -- --room "Turling
 
 The saved JSON also lists every message's send time and POST time (`perMessage`), every raw join duration (`join.samplesMs`), and when heartbeats were sent (`heartbeatAt`). `config.apiBase` records the measured backend. Optional `PLACECHAT_BACKEND_COMMIT` records the operator-verified checkout SHA; it is a label, not server attestation. Verify the running process/checkout before using it. Thresholds remain strict: every join < 1000 ms, delivery p95 < 1000 ms, room-list p95 < 2000 ms.
 
-## Bug #91 verification (pending)
+## Results
 
-Normal and burst live runs have **not** been performed against this fix. The controlled-blocking tests do not establish Supabase/network latency. First start the backend from this checkout with an authorized test database/project (backend venv active, environment configured per `backend/README.md`):
+Staging, November 16, 2026, 50 clients in Turlington Hall for 60 seconds, after the fix for #91 (PR #97):
 
-```powershell
-git rev-parse HEAD
-Set-Location backend
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+| Run | Join, all 50 at once | Message delivery (p95) | Verdict |
+|---|---|---|---|
+| Heartbeats spread out (normal use) | median 3.1 s, max 5.0 s | 200 ms (711 ms before the fix), max 619 ms | Delivery passes; join misses its 1 s target |
+| All heartbeats at the same moment (`--burst-heartbeats`) | median 3.2 s, max 5.3 s | 1.22 s; some sends took about 2 s | Delivery and join miss their targets |
 
-In a second shell, from this checkout's `tools/loadtest` directory, verify that the process above runs the printed SHA and use the matching test project's public values:
+The remaining delay comes from the room lock: each join or heartbeat holds it for about 100 ms, so 50 at the same moment wait in line. The team accepted this limit on November 16, because 50 people joining one room in the same second is unlikely. Production was not load-tested.
 
-```powershell
-$env:PLACECHAT_API_BASE_URL = 'http://127.0.0.1:8000'
-$env:SUPABASE_URL = 'https://<authorized-test-project>.supabase.co'
-$env:SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_<authorized-test-key>'
-$env:PLACECHAT_BACKEND_COMMIT = (git -C ../.. rev-parse HEAD).Trim()
-npm ci
-npm run loadtest -- --room "Turlington Hall" --other-room "Norman Hall" --clients 50 --duration 60 --rate 1
-npm run loadtest -- --room "Turlington Hall" --other-room "Norman Hall" --clients 50 --duration 60 --rate 1 --burst-heartbeats
-```
-
-For a separately authorized hosted environment, replace the API URL with the backend verified to run that same commit. Both runs must pass every check without relaxing thresholds; retain their JSON files as measurements. Until then, the 50-join and burst-delivery performance targets are **pending**, with no claimed measured result.
+To measure a local backend, start it with an authorized test project (see [`backend/README.md`](../../backend/README.md)), set `PLACECHAT_API_BASE_URL`, and optionally record its commit in `PLACECHAT_BACKEND_COMMIT`.
 
 ## Limits to keep in mind
 

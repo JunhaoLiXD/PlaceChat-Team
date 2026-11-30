@@ -27,7 +27,8 @@ const STATUS_BY_STATE: Record<string, RoomChannelStatus> = {
  * #30), and the status goes back to "subscribed" when it succeeds.
  * Removal is the third callback; the fourth reports status synchronously so
  * recovery can freeze its cursor before live arrivals in the same React batch.
- * The fifth callback receives validated participant-count broadcasts.
+ * The fifth callback receives validated participant-count broadcasts; the sixth
+ * runs when an administrator archives this room.
  *
  * Pass `null` to stay disconnected (mock data mode has no Supabase project).
  */
@@ -37,6 +38,7 @@ export function useRoomChannel(
   onMessageRemoved?: (messageId: string) => void,
   onStatus?: (status: RoomChannelStatus) => void,
   onParticipantCount?: (count: number) => void,
+  onArchived?: () => void,
 ): RoomChannelStatus {
   const [state, setState] = useState<{
     roomId: string | null;
@@ -47,6 +49,7 @@ export function useRoomChannel(
   const removalRef = useRef<Promise<unknown> | undefined>(undefined);
   const onMessageRemovedRef = useRef(onMessageRemoved);
   const onParticipantCountRef = useRef(onParticipantCount);
+  const onArchivedRef = useRef(onArchived);
 
   useEffect(() => {
     onMessageRef.current = onMessage;
@@ -55,6 +58,7 @@ export function useRoomChannel(
   useEffect(() => {
     onMessageRemovedRef.current = onMessageRemoved;
     onParticipantCountRef.current = onParticipantCount;
+    onArchivedRef.current = onArchived;
   });
 
   useEffect(() => {
@@ -92,6 +96,12 @@ export function useRoomChannel(
             const messageId = (payload as { id?: unknown })?.id;
             if (cancelled || typeof messageId !== "string") return;
             onMessageRemovedRef.current?.(messageId);
+          })
+          .on("broadcast", { event: "room.archived" }, ({ payload }) => {
+            const archivedId = (payload as { room_id?: unknown } | null)
+              ?.room_id;
+            if (cancelled || archivedId !== roomId) return;
+            onArchivedRef.current?.();
           })
           .on("broadcast", { event: "presence.updated" }, ({ payload }) => {
             const count = (payload as { count?: unknown } | null)?.count;
