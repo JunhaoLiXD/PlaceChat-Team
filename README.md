@@ -29,7 +29,7 @@ The rules behind each feature are in [Technical Design §2](docs/technical-desig
 ### Known limits
 
 - The free backends sleep after 15 minutes without traffic, and waking takes about 35 to 60 seconds.
-- If 50 people join the same room at the same moment, the slowest joins take about 3 to 5 seconds. In our staging load test with 50 people sharing one room, 95% of messages arrived within 200 ms once everyone had joined.
+- If 50 people join the same room at the same moment, joining takes about 3 seconds (up to 5). In the same staging test, 95% of messages arrived within 200 ms.
 - After a long disconnect, only the 20 most recent missed messages are loaded.
 
 ## Tech stack
