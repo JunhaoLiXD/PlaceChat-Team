@@ -2,7 +2,7 @@
 
 `validate_message` is step 3 (Yufei — PBI-12, #16). `send_message` runs all seven steps
 (Junhao — PBI-14, #18). Steps 1, 2, 4, and 5 belong to other modules and are called through
-their contracts (§3.4); some are still stubs.
+their contracts (§3.4).
 """
 
 from datetime import UTC, datetime, timedelta

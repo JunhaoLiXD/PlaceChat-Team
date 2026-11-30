@@ -1,6 +1,6 @@
 # PlaceChat Technical Design
 
-Final technical plan for Sprints 1 and 2 · CEN3031 Group 4 (10700) · Version 1.8 · November 29, 2026
+Technical design of the final release (Sprints 1 and 2) · CEN3031 Group 4 (10700) · Version 1.9 · November 30, 2026
 
 Prepared by Junhao Li (Product Manager) for Zhijie Yuan, Yufei Xiao, and Chuks Ofojuah.
 
@@ -150,7 +150,7 @@ FastAPI is a **modular monolith**: one deployment, split into modules with clear
 
 ### 3.4 Module contracts
 
-These signatures exist in the code as stubs (PBI-01). Each owner replaces their stub in their own PBI; the stub's docstring names the owner and the issue. Functions that touch the database take the request's SQLAlchemy session as their first argument, `db`, so one request can run several modules inside a single transaction.
+Modules call each other only through these functions. PBI-01 created them as stubs so everyone could work in parallel, and each owner then replaced their stub in their own PBI. Functions that touch the database take the request's SQLAlchemy session as their first argument, `db`, so one request can run several modules inside a single transaction.
 
 | Function | Provided by | Used by |
 |---|---|---|
@@ -158,7 +158,7 @@ These signatures exist in the code as stubs (PBI-01). Each owner replaces their 
 | `require_admin() -> Admin` (403 if the caller is not an admin) | Zhijie | All /admin routes |
 | `generate_nickname(taken: set[str]) -> str` | Yufei | rooms.join (Zhijie) |
 | `ensure_member(db, session_id, room_id) -> Membership` (404 if the room is not active, 403 if not joined) | Zhijie | Messaging pipeline |
-| `check_not_blocked(db, session_id)` raises `Blocked(until)`; a no-op stub until PBI-42 | Zhijie | Messaging pipeline |
+| `check_not_blocked(db, session_id)` raises `Blocked(until)` while the session has an active block | Zhijie | Messaging pipeline |
 | `check_rate_limit(db, session_id)` raises `RateLimited(retry_after)` | Yufei | Messaging pipeline |
 | `filter_text(db, text) -> str`; masks configured blocked words case-insensitively | Yufei | Messaging pipeline |
 | `publish(topic, event, payload)` | Junhao | Messaging, rooms, admin |
@@ -222,7 +222,7 @@ Admins sign in at `/admin/login` with a Supabase email-and-password account. Jun
 
 ### 6.3 Verifying tokens in FastAPI
 
-- The Supabase projects use an **asymmetric JWT signing key (ES256)**. If a project still uses the legacy shared secret, switch it under JWT Keys before PBI-06.
+- The Supabase projects use an **asymmetric JWT signing key (ES256)**. Both projects use it.
 - FastAPI verifies tokens with PyJWT's `PyJWKClient` against `https://<project>.supabase.co/auth/v1/.well-known/jwks.json`, which caches the keys. It checks the signature, `exp`, `aud = authenticated`, and `iss = <SUPABASE_URL>/auth/v1`.
 - supabase-js refreshes tokens automatically. The frontend reads the current session before every API call and never caches the token itself.
 
@@ -242,7 +242,7 @@ Share secret values privately. Commit only `.env.example` files containing varia
 
 - In the Supabase dashboard, turn **off** "Allow public access" under Realtime Settings, so every channel is private.
 - Browsers join with `supabase.channel(topic, { config: { private: true } })`. supabase-js sends the user's token to Realtime automatically.
-- FastAPI publishes with Realtime's REST endpoint `POST /realtime/v1/api/broadcast/{topic}/events/{event}?private=true`. It URL-encodes the topic and sends the secret key in the `apikey` header. The week-1 spike confirms this call end to end.
+- FastAPI publishes with Realtime's REST endpoint `POST /realtime/v1/api/broadcast/{topic}/events/{event}?private=true`. It URL-encodes the topic and sends the secret key in the `apikey` header. The October 20 spike confirmed this call end to end.
 - We do **not** use the database function `realtime.send()`. It fails when no client has connected yet that day.
 
 A migration adds this single policy. With no insert policy, browsers can receive but never send:
@@ -309,6 +309,7 @@ Every error returns the same JSON shape, and the frontend shows `message` to the
 | `CANNOT_REPORT_OWN` | 403 | Reporting your own message |
 | `ROOM_NOT_FOUND` | 404 | Room does not exist or is archived |
 | `MESSAGE_NOT_FOUND` | 404 | Reporting a message that does not exist or was removed |
+| `REPORT_NOT_FOUND` | 404 | Handling a report that does not exist or was already handled |
 | `ALREADY_REPORTED` | 409 | The same person reports the same message twice |
 | `VALIDATION_FAILED` | 422 | Empty, whitespace-only, or over-length message, or another invalid input |
 | `RATE_LIMITED` | 429 | Over the sending limit; includes `retry_after` |
@@ -328,7 +329,7 @@ Every error returns the same JSON shape, and the frontend shows `message` to the
 
 | Route | Page | Stories | Owner |
 |---|---|---|---|
-| `/` | Room list: "Near you" section, distance sort, live counts | A1–A3 | Chuks |
+| `/` | Room list: "Near you" section, distance sort, live counts | A1–A3 | Chuks (nearby rooms: Junhao) |
 | `/rooms/[roomId]` | Chat room: messages, input with counter, status banner, report action, leave | B1–B4, C1–C3, D1, D2 | Chuks |
 | `/admin/login` | Admin sign-in | E1 | Chuks |
 | `/admin/rooms` | Create, edit, archive rooms | E1 | Chuks |
@@ -341,6 +342,7 @@ When a backend owner's PBI needs a small UI piece, such as the block button or t
 
 - **Connection status (C2, PBI-17).** Watch the channel status (`SUBSCRIBED`, `CHANNEL_ERROR`, `TIMED_OUT`, `CLOSED`) and show the banner from [Section 2.2](#22-product-rules). After reconnecting, call `GET /messages?after={last_id}`.
 - **Presence (A2, B3).** Start one heartbeat every 15 seconds after the room visit's join succeeds. Call Leave when the user intentionally leaves via Leave or All rooms/Back to switch rooms. React cleanup stops heartbeats and unsubscribes. Refresh, tab closure, disconnect, and cleanup never call Leave or clear persisted authentication. Rejoin the room URL on refresh/reopening or a kept-alive page's return and display the backend's nickname (B4). Count updates do not trigger another join.
+- **Archived rooms (E1).** On `room.archived` the room page stops its heartbeat, shows "This room was closed", and returns to the list after 4 seconds. If the event was missed, the next heartbeat or send fails with `ROOM_NOT_FOUND` and does the same. On `room.changed` an open room list refreshes quietly.
 - **Nearby rooms (A3, PBI-40/41).** Show a "Show rooms near me" button; the browser asks for location permission on the first click. If the Permissions API later reports `granted`, locate automatically on each visit with no prompt. In testing, Chrome on an iPhone (WebKit) did not locate after a refresh even though the site was still allowed. So on WebKit browsers only, a successful fix also stores a flag (`placechat.nearbyOptIn` in `localStorage`, never the position) and the page locates on load while it is set; a denial, or the Permissions API reporting `denied`, clears it. If WebKit has forgotten the permission, it may prompt on load. Other browsers rely on `granted` only.
 - **GPS fix.** Call `getCurrentPosition` once per visit with `enableHighAccuracy: true` (asks the device for GPS), `timeout` 10 s, `maximumAge` 1 minute. If it times out, which is common indoors, retry once with `enableHighAccuracy: false` and use that result. Show "Finding rooms near you…" while waiting. Never use `watchPosition`: one fix per visit is enough and saves battery.
 - **Recommending.** Compute each room's distance with the haversine formula. Rooms within 500 m go in a "Near you" section at the top; all other rooms follow, nearest first. Show rounded distances: nearest 50 m below 1 km, one decimal in km above. Every room stays joinable.
@@ -351,7 +353,7 @@ When a backend owner's PBI needs a small UI piece, such as the block button or t
 
 ### 8.1 Repository layout
 
-One repository holds everything. PBI-01 creates this skeleton:
+One repository holds everything:
 
 ```text
 PlaceChat-Team/
@@ -404,7 +406,7 @@ PlaceChat-Team/
 | Local | `npm run dev` (port 3000) | `uvicorn app.main:app --reload` (port 8000) | Staging project, or your own free Supabase project when testing a new migration | Your branch |
 | Preview | Vercel preview per PR | Staging backend | Staging | Every PR |
 | Staging | Vercel, fixed staging domain | Render `placechat-api-staging` (free) | Supabase `placechat-staging` | `main`, on every merge |
-| Production | Vercel production | Render `placechat-api` (free) | Supabase `placechat-prod` | `release`, at PBI-45–47 |
+| Production | Vercel production | Render `placechat-api` (free) | Supabase `placechat-prod` | `release`, through a pull request from `main` |
 
 ### 9.2 Hosting setup
 
@@ -412,7 +414,7 @@ PlaceChat-Team/
 - **Vercel:** one project with root directory `frontend`, and `release` as the production branch. `main` gets a fixed staging domain. The Preview environment variables point to staging, and the Production variables point to production.
 - **Render:** two web services with root directory `backend`. Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Health check: `/health`. Python is pinned to 3.13, because Render otherwise uses its newer default.
 - **Database connection:** use Supabase's **session pooler** connection string on port 5432. It works over IPv4. The direct connection is IPv6-only unless we buy Supabase's IPv4 add-on, so we don't rely on it.
-- **Release:** a pull request from `main` into `release`. The `protect-main` ruleset is extended to cover `release`.
+- **Release:** a pull request from `main` into `release`. The `protect-main` ruleset also covers `release`. When a release has new migrations, turn off Auto-Deploy for `placechat-api` first, merge, run the production migration, deploy on Render by hand, and turn Auto-Deploy back on. The steps are in the root [README](../README.md#release-to-production).
 
 ### 9.3 Free tiers and cost
 
@@ -438,7 +440,7 @@ PlaceChat-Team/
 | backend | Python 3.13 → install → `ruff check` → `ruff format --check` → `pytest` |
 | api-types | Export FastAPI's OpenAPI schema → regenerate the frontend types → fail if they differ from the committed file |
 
-- Once all three jobs pass, they become **required status checks** in the ruleset, alongside the one required review.
+- All three jobs are **required status checks** in the ruleset, alongside one required review.
 - `migrate.yml` runs `supabase db push` against staging on every push to `main` that changes `supabase/migrations/`. Production is migrated only by hand: Actions → migrate → Run workflow with target `production`. That job uses the `production` environment's secret and applies the migrations on the `release` branch, so the database always matches the deployed code. Run it with `dry_run` first to list the pending migrations.
 
 ### 9.6 Testing
@@ -452,15 +454,15 @@ PlaceChat-Team/
 
 ### 10.1 Sprints and assignments
 
-Sprint 1 ran October 2–27 (planned to end October 22). Sprint 2 runs **November 9–22**, two weeks, with an internal deadline of **November 19** for merging. The required velocity is 74.5 points per sprint, and capacity is 48 team-hours per sprint. The project board is the live source for status, and each Sprint 2 issue is #61–#82 (PBI number + 35).
+Sprint 1 ran October 2–27 (planned to end October 22). Sprint 2 was planned for **November 9–22** with an internal deadline of **November 19** for merging; the last items were merged and the final release went live on **November 30**. The required velocity is 74.5 points per sprint, and capacity is 48 team-hours per sprint. The project board is the live source for status, and each Sprint 2 issue is #61–#82 (PBI number + 35).
 
 | Sprint | Junhao | Chuks | Zhijie | Yufei | Points |
 |---|---|---|---|---|---|
 | Sprint 1 (PBI-01 – 25), as delivered | 01, 02, 05, 13, 14, 15, 17, 18, 22, 24 (28) | 03, 08, 11, 20, 23 (13) | 04, 06, 07, 21, 25 (19) | 09, 10, 12, 16, 19 (13) | 73 |
-| Sprint 2 (PBI-26 – 47) | 37, 39, 44, 45, 46, 47 (17) | 28, 30, 32, 38, 40, 41 (17) | 29, 34, 35, 42, 43 (21) | 26, 27, 31, 33, 36 (21) | 76 |
-| Total | 45 | 30 | 40 | 34 | 149 |
+| Sprint 2 (PBI-26 – 47), as delivered | 37, 39, 40, 41, 44, 45, 46, 47 (25) | 28, 30, 32, 38 (9) | 29, 34, 35, 42, 43 (21) | 26, 27, 31, 33, 36 (21) | 76 |
+| Total | 53 | 22 | 40 | 34 | 149 |
 
-In Sprint 1, Junhao took over PBI-14 and PBI-15 from Yufei, PBI-17 and PBI-24 from Chuks, and the spike. In Sprint 2, PBI-37 moved from Yufei to Junhao.
+In Sprint 1, Junhao took over PBI-14 and PBI-15 from Yufei, PBI-17 and PBI-24 from Chuks, and the spike. In Sprint 2, PBI-37 moved from Yufei to Junhao, PBI-40 and PBI-41 moved from Chuks to Junhao, and Junhao ran the PBI-38 checks.
 
 ### 10.2 Order of work in Sprint 1
 
@@ -472,7 +474,7 @@ In Sprint 1, Junhao took over PBI-14 and PBI-15 from Yufei, PBI-17 and PBI-24 fr
 
 ### 10.3 Sprint 2 plan
 
-Two weeks is short for 76 points, so Sprint 2 has a committed part and a stretch part. Stretch items start only after the committed work is merged.
+This was the plan at the start of Sprint 2. Two weeks is short for 76 points, so Sprint 2 had a committed part and a stretch part. In the end, all 76 points were delivered, including every stretch item.
 
 | Part | Items | Points |
 |---|---|---|
@@ -524,7 +526,7 @@ These platform and board tasks belong to PBI-01, PBI-02, and PBI-05:
 | Where | Task |
 |---|---|
 | Supabase | Create `placechat-staging` in East US (North Virginia). Enable anonymous sign-ins and raise their limit to 300 per hour. Confirm the JWT signing key is ES256. Create the publishable and secret keys. Turn off "Allow public access" in Realtime Settings. Create the admin accounts and their `admin_users` rows. |
-| Render | Create `placechat-api-staging` (free, Virginia, branch `main`, root `backend`, health check `/health`, Python 3.13). Create `placechat-api` (free, Virginia, branch `release`, same settings) at PBI-45. |
+| Render | Create `placechat-api-staging` (free, Virginia, branch `main`, root `backend`, health check `/health`, Python 3.13). Create `placechat-api` (free, Virginia, branch `release`, same settings) for production. |
 | Vercel | Import the repository with root directory `frontend`. Set the production branch to `release`, give `main` a fixed staging domain, and set the Preview and Production environment variables. |
 | GitHub | Add the Actions secrets ([Section 9.4](#94-environment-variables)). Extend `protect-main` to cover `release`. Make the three CI jobs required checks once they pass. |
 
@@ -545,3 +547,4 @@ These platform and board tasks belong to PBI-01, PBI-02, and PBI-05:
 | 1.6 | Nov 10, 2026 | New `room_presence_counts` table, which stores the last broadcast count per room so unchanged counts are not sent again. Leave and heartbeat take the room lock like join (Sections 5.1, 5.2). Matches PR #85 (PBI-29). |
 | 1.7 | Nov 10, 2026 | Production runs on Render's free instance too, so the project has no costs; open the site about a minute early before demos (Sections 9.1, 9.3, 12). Production migrations run by hand from the `migrate` workflow with target `production`, from the `release` branch, with a dry run first (Section 9.5). |
 | 1.8 | Nov 29, 2026 | Nearby rooms: on WebKit browsers only, a stored opt-in flag (never the position) keeps the automatic sort on later visits (Section 7.5). Matches PR #108 (PBI-40/41). |
+| 1.9 | Nov 30, 2026 | Updated to the final release: module contracts are implemented, not stubs (Section 3.4); Figure 2 shows the final owners; `REPORT_NOT_FOUND` error (Section 7.2); archived rooms in the frontend (Section 7.5, PR #112); production and release steps (Sections 9.1, 9.2, 9.5); owners, points and dates as delivered (Section 10). |

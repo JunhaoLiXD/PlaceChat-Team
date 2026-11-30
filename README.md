@@ -20,7 +20,7 @@ Messages are shown as plain text, blocked words are replaced with asterisks, and
 
 Administrators sign in at `/admin/login` to:
 
-- Create, edit, and archive rooms
+- Create, edit, and archive rooms; people inside an archived room are told it was closed and return to the list
 - Review reports: remove the message, dismiss the report, or block its sender for 15 minutes, 1 hour, or 24 hours
 - Update the blocked-word list without a redeploy
 
@@ -31,6 +31,18 @@ The rules behind each feature are in [Technical Design §2](docs/technical-desig
 - The free backends sleep after 15 minutes without traffic, and waking takes about 35 to 60 seconds.
 - If 50 people join the same room at the same moment, joining takes about 3 seconds (up to 5). In the same staging test, 95% of messages arrived within 200 ms.
 - After a long disconnect, only the 20 most recent missed messages are loaded.
+- If one person opens the same room in two tabs, live messages sent from one tab show under the nickname in the other until it reloads.
+
+## Team
+
+CEN3031 Group 4 (10700)
+
+| Member | Main areas |
+|---|---|
+| Junhao Li (Product Manager) | Project setup, CI, deployment and releases, the message pipeline and Realtime, admin room API, blocked-word admin, nearby rooms, integration testing |
+| Chuks Ofojuah | Frontend pages: room list, chat room, admin pages, live counts, reporting UI |
+| Zhijie Yuan | Rooms, anonymous sessions, presence, admin authentication, reconnect recovery, temporary blocks |
+| Yufei Xiao | Nicknames, message rules and history, rate limit, reports, word filter |
 
 ## Tech stack
 
@@ -96,7 +108,16 @@ npm run dev
 
 The frontend starts with sample data (`NEXT_PUBLIC_USE_MOCKS=true`). To use a real backend, set it to `false` and fill in the API URL and the Supabase URL and publishable key.
 
-Each app's README lists its checks: [frontend](frontend/README.md), [backend](backend/README.md).
+## Tests
+
+CI runs linting, type checks, the automated tests, and the build on every pull request. To run them locally:
+
+```bash
+cd backend && ruff check . && ruff format --check . && pytest
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+```
+
+Each app's README has the details: [frontend](frontend/README.md) (with the [live checks](frontend/README.md#live-checks)), [backend](backend/README.md), and the [load test results](tools/loadtest/README.md#results).
 
 ## Contributing
 

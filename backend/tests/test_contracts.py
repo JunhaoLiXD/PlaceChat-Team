@@ -1,4 +1,4 @@
-"""Contract tests that must keep passing after the real implementations replace the stubs."""
+"""Contract tests for the functions that modules call on each other (Technical Design §3.4)."""
 
 import re
 
