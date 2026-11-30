@@ -1,10 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { shouldUseMocks } from "@/lib/config";
+import { formatDistance, groupRoomsByDistance } from "@/lib/nearby";
 import { listRooms } from "@/lib/placechat-api";
 import type { RoomSummary } from "@/lib/placechat-types";
+import {
+  type RoomCountEvent,
+  useRoomCountsChannel,
+} from "@/lib/use-room-counts-channel";
+import {
+  type NearbyLocation,
+  useNearbyLocation,
+} from "@/lib/use-nearby-location";
 
 const categoryStyles: Record<RoomSummary["category"], string> = {
   academic: "bg-sky-50 text-sky-700 ring-sky-600/10",
@@ -18,16 +28,41 @@ function formatCategory(category: RoomSummary["category"]) {
   return category.replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function RoomCard({ room }: { room: RoomSummary }) {
+export function applyRoomCount(
+  rooms: RoomSummary[],
+  event: RoomCountEvent,
+): RoomSummary[] {
+  let changed = false;
+  const nextRooms = rooms.map((room) => {
+    if (room.id !== event.room_id || room.participant_count === event.count) {
+      return room;
+    }
+    changed = true;
+    return { ...room, participant_count: event.count };
+  });
+  return changed ? nextRooms : rooms;
+}
+
+function RoomCard({
+  room,
+  distance,
+}: {
+  room: RoomSummary;
+  distance?: number;
+}) {
   const participantLabel = `${room.participant_count} ${
     room.participant_count === 1 ? "person" : "people"
   } here`;
+  const distanceLabel =
+    distance === undefined ? null : `${formatDistance(distance)} away`;
 
   return (
     <Link
       href={`/rooms/${room.id}`}
       className="group relative flex min-h-56 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-violet-200 hover:shadow-xl hover:shadow-violet-100/70 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600"
-      aria-label={`Join ${room.name}, ${participantLabel}`}
+      aria-label={`Join ${room.name}, ${participantLabel}${
+        distanceLabel ? `, ${distanceLabel}` : ""
+      }`}
     >
       <div className="flex items-start justify-between gap-4">
         <span
@@ -74,6 +109,9 @@ function RoomCard({ room }: { room: RoomSummary }) {
           />
         </span>
         {participantLabel}
+        {distanceLabel ? (
+          <span className="ml-auto text-slate-400">{distanceLabel}</span>
+        ) : null}
       </div>
     </Link>
   );
@@ -95,10 +133,96 @@ function RoomSkeleton() {
   );
 }
 
+function NearbyControls({
+  location,
+  onLocate,
+  imprecise,
+}: {
+  location: NearbyLocation;
+  onLocate: () => void;
+  imprecise: boolean;
+}) {
+  const buttonClass =
+    "min-h-11 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600";
+  const noteClass = "text-sm text-slate-500";
+
+  let note: string;
+  switch (location.status) {
+    case "idle":
+      note = "Your location stays on this device.";
+      break;
+    case "locating":
+      note = "Finding rooms near you…";
+      break;
+    case "denied":
+      note = "Location is off, so rooms stay in A–Z order.";
+      break;
+    case "unavailable":
+      note = "We couldn’t find your location, so rooms stay in A–Z order.";
+      break;
+    case "located":
+      note = imprecise
+        ? "Your location is approximate, so rooms are sorted by rough distance. Turn on precise location to see rooms near you."
+        : "Sorted by distance from you. Your location stays on this device.";
+      break;
+  }
+
+  const showButton =
+    location.status === "idle" ||
+    location.status === "locating" ||
+    location.status === "unavailable";
+
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-3">
+      {showButton ? (
+        <button
+          type="button"
+          onClick={onLocate}
+          disabled={location.status === "locating"}
+          className={buttonClass}
+        >
+          {location.status === "unavailable"
+            ? "Try again"
+            : "Show rooms near me"}
+        </button>
+      ) : null}
+      <p role="status" className={noteClass}>
+        {note}
+      </p>
+    </div>
+  );
+}
+
+function RoomGrid({
+  items,
+}: {
+  items: { room: RoomSummary; distance?: number }[];
+}) {
+  return (
+    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      {items.map(({ room, distance }) => (
+        <RoomCard key={room.id} room={room} distance={distance} />
+      ))}
+    </div>
+  );
+}
+
 export function RoomDirectory() {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { location, locate } = useNearbyLocation();
+  const groups = useMemo(
+    () =>
+      location.status === "located"
+        ? groupRoomsByDistance(rooms, location.position)
+        : null,
+    [rooms, location],
+  );
+
+  useRoomCountsChannel(!shouldUseMocks(), (event) => {
+    setRooms((current) => applyRoomCount(current, event));
+  });
 
   const handleRetry = async () => {
     setIsLoading(true);
@@ -166,6 +290,16 @@ export function RoomDirectory() {
         ) : null}
       </div>
 
+      {!isLoading && !error && rooms.length > 0 ? (
+        <NearbyControls
+          location={location}
+          onLocate={() => {
+            void locate();
+          }}
+          imprecise={groups?.imprecise ?? false}
+        />
+      ) : null}
+
       {error ? (
         <div
           role="alert"
@@ -209,11 +343,34 @@ export function RoomDirectory() {
         </div>
       ) : null}
 
-      {!isLoading && !error && rooms.length > 0 ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {rooms.map((room) => (
-            <RoomCard key={room.id} room={room} />
-          ))}
+      {!isLoading && !error && rooms.length > 0 && !groups ? (
+        <RoomGrid items={rooms.map((room) => ({ room }))} />
+      ) : null}
+
+      {!isLoading && !error && rooms.length > 0 && groups ? (
+        <div className="space-y-8">
+          {groups.nearYou.length > 0 ? (
+            <section aria-labelledby="near-you-heading">
+              <h3
+                id="near-you-heading"
+                className="mb-4 text-lg font-bold tracking-[-0.025em] text-slate-950"
+              >
+                Near you
+              </h3>
+              <RoomGrid items={groups.nearYou} />
+            </section>
+          ) : null}
+          {groups.others.length > 0 ? (
+            <section aria-labelledby="other-rooms-heading">
+              <h3
+                id="other-rooms-heading"
+                className="mb-4 text-lg font-bold tracking-[-0.025em] text-slate-950"
+              >
+                {groups.nearYou.length > 0 ? "Farther away" : "Nearest first"}
+              </h3>
+              <RoomGrid items={groups.others} />
+            </section>
+          ) : null}
         </div>
       ) : null}
     </section>
