@@ -26,6 +26,7 @@ const channel = vi.hoisted(() => ({
   onMessageRemoved: (() => {}) as (messageId: string) => void,
   onStatus: (() => {}) as (status: RoomChannelStatus) => void,
   onParticipantCount: (() => {}) as (count: number) => void,
+  onArchived: (() => {}) as () => void,
 }));
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
@@ -48,12 +49,14 @@ vi.mock("@/lib/use-room-channel", () => ({
     onMessageRemoved?: (messageId: string) => void,
     onStatus?: (status: RoomChannelStatus) => void,
     onParticipantCount?: (count: number) => void,
+    onArchived?: () => void,
   ) => {
     channel.roomId = roomId;
     channel.onMessage = onMessage;
     channel.onMessageRemoved = onMessageRemoved ?? (() => {});
     channel.onStatus = onStatus ?? (() => {});
     channel.onParticipantCount = onParticipantCount ?? (() => {});
+    channel.onArchived = onArchived ?? (() => {});
     return channel.status;
   },
 }));
@@ -969,3 +972,88 @@ test.each([
     expect(auth.signOut).not.toHaveBeenCalled();
   },
 );
+
+function callsTo(suffix: string) {
+  return fetchMock.mock.calls.filter(([input]) =>
+    String(input).endsWith(suffix),
+  ).length;
+}
+
+test("an archived room tells the student it was closed and returns to the list", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  render(<ChatRoom room={room} />);
+  await screen.findByText("Quiet Otter");
+
+  act(() => channel.onArchived());
+
+  expect(screen.getByRole("alert").textContent).toMatch(
+    /this room was closed/i,
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(
+    screen
+      .getByRole("link", { name: "Back to all rooms" })
+      .getAttribute("href"),
+  ).toBe("/");
+  expect(channel.roomId).toBeNull();
+  expect(router.push).not.toHaveBeenCalled();
+
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(router.push).toHaveBeenCalledExactlyOnceWith("/");
+
+  // The visit is over: no more heartbeats, and no Leave for a closed room.
+  const heartbeats = callsTo("/heartbeat");
+  await act(() => vi.advanceTimersByTimeAsync(31_000));
+  expect(callsTo("/heartbeat")).toBe(heartbeats);
+  expect(callsTo("/leave")).toBe(0);
+});
+
+function rejectWithRoomNotFound(suffix: string) {
+  const normal = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input).endsWith(suffix) && init?.method === "POST"
+      ? json(
+          {
+            error: {
+              code: "ROOM_NOT_FOUND",
+              message: "This room does not exist or has been closed.",
+            },
+          },
+          404,
+        )
+      : normal(input, init),
+  );
+}
+
+test("a missed archive event is noticed on the next heartbeat", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  render(<ChatRoom room={room} />);
+  await screen.findByText("Quiet Otter");
+  rejectWithRoomNotFound("/heartbeat");
+
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+  expect(await screen.findByText(/this room was closed/i)).toBeDefined();
+});
+
+test("a missed archive event is noticed when sending", async () => {
+  render(<ChatRoom room={room} />);
+  await screen.findByText("Quiet Otter");
+  rejectWithRoomNotFound("/messages");
+
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  expect(await screen.findByText(/this room was closed/i)).toBeDefined();
+});
+
+test("leaving the closed page early cancels the automatic return", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const view = render(<ChatRoom room={room} />);
+  await screen.findByText("Quiet Otter");
+  act(() => channel.onArchived());
+
+  view.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(router.push).not.toHaveBeenCalled();
+});

@@ -9,7 +9,7 @@ const fake = vi.hoisted(() => {
   const record = {
     topic: "",
     options: undefined as unknown,
-    broadcast: undefined as BroadcastHandler | undefined,
+    broadcasts: {} as Record<string, BroadcastHandler>,
   };
   const client = {
     realtime: { setAuth: vi.fn() },
@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   fake.record.topic = "";
   fake.record.options = undefined;
-  fake.record.broadcast = undefined;
+  fake.record.broadcasts = {};
   fake.ensureSession.mockResolvedValue({});
   fake.client.realtime.setAuth.mockResolvedValue(undefined);
   fake.client.removeChannel.mockResolvedValue("ok");
@@ -41,10 +41,10 @@ beforeEach(() => {
     const channel = {
       on: (
         _type: string,
-        _filter: { event: string },
+        filter: { event: string },
         handler: BroadcastHandler,
       ) => {
-        fake.record.broadcast = handler;
+        fake.record.broadcasts[filter.event] = handler;
         return channel;
       },
       subscribe: () => channel,
@@ -62,12 +62,16 @@ test("subscribes to private room-count broadcasts and validates payloads", async
   expect(fake.record.options).toEqual({ config: { private: true } });
 
   act(() =>
-    fake.record.broadcast?.({ payload: { room_id: "room-1", count: 4 } }),
+    fake.record.broadcasts["room.count"]?.({
+      payload: { room_id: "room-1", count: 4 },
+    }),
   );
   act(() =>
-    fake.record.broadcast?.({ payload: { room_id: "room-1", count: -2 } }),
+    fake.record.broadcasts["room.count"]?.({
+      payload: { room_id: "room-1", count: -2 },
+    }),
   );
-  act(() => fake.record.broadcast?.({ payload: { count: 2 } }));
+  act(() => fake.record.broadcasts["room.count"]?.({ payload: { count: 2 } }));
 
   expect(onCount).toHaveBeenCalledExactlyOnceWith({
     room_id: "room-1",
@@ -84,4 +88,20 @@ test("does not create a session in mock mode", async () => {
   await Promise.resolve();
   expect(fake.ensureSession).not.toHaveBeenCalled();
   expect(fake.client.channel).not.toHaveBeenCalled();
+});
+
+test("reports room changes until the list closes", async () => {
+  const onRoomsChanged = vi.fn();
+  const hook = renderHook(() =>
+    useRoomCountsChannel(true, vi.fn(), onRoomsChanged),
+  );
+  await waitFor(() => expect(fake.client.channel).toHaveBeenCalledOnce());
+  const changed = fake.record.broadcasts["room.changed"];
+
+  act(() => changed?.({ payload: { room_id: "room-1" } }));
+  expect(onRoomsChanged).toHaveBeenCalledOnce();
+
+  hook.unmount();
+  act(() => changed?.({ payload: { room_id: "room-1" } }));
+  expect(onRoomsChanged).toHaveBeenCalledOnce();
 });

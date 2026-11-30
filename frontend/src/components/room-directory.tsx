@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { shouldUseMocks } from "@/lib/config";
 import { formatDistance, groupRoomsByDistance } from "@/lib/nearby";
@@ -220,9 +220,28 @@ export function RoomDirectory() {
     [rooms, location],
   );
 
-  useRoomCountsChannel(!shouldUseMocks(), (event) => {
-    setRooms((current) => applyRoomCount(current, event));
-  });
+  const refreshId = useRef(0);
+
+  // An administrator changed a room: update the open list quietly. A failed
+  // refresh keeps the current list, and only the newest response is used.
+  function refreshRooms() {
+    const id = ++refreshId.current;
+    listRooms().then(
+      (nextRooms) => {
+        if (id !== refreshId.current) return;
+        setRooms([...nextRooms].sort((a, b) => a.name.localeCompare(b.name)));
+      },
+      () => {},
+    );
+  }
+
+  useRoomCountsChannel(
+    !shouldUseMocks(),
+    (event) => {
+      setRooms((current) => applyRoomCount(current, event));
+    },
+    refreshRooms,
+  );
 
   const handleRetry = async () => {
     setIsLoading(true);
