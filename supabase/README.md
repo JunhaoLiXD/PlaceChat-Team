@@ -19,8 +19,10 @@ npx supabase@2.118.0 link --project-ref <your-project-ref>
 npx supabase@2.118.0 db push
 ```
 
-## How migrations reach staging
+## How migrations reach staging and production
 
-When a pull request that changes `migrations/` is merged into `main`, the [`migrate`](../.github/workflows/migrate.yml) workflow runs `supabase db push` against `placechat-staging`. Check the Actions tab if your tables do not show up. Junhao applies migrations to production at release.
+When a pull request that changes `migrations/` is merged into `main`, the [`migrate`](../.github/workflows/migrate.yml) workflow runs `supabase db push` against `placechat-staging`. Check the Actions tab if your tables do not show up.
+
+Production is migrated only by hand, at a release: Actions → migrate → Run workflow with target `production`, first with `dry_run`, then for real. It applies the migrations on the `release` branch. See [Release to production](../README.md#release-to-production).
 
 `config.toml` only configures the local Supabase stack (`supabase start`); staging and production settings are made in the dashboard ([PlaceChat Technical Design §12](../docs/technical-design.md#12-one-time-setup-junhao)).
